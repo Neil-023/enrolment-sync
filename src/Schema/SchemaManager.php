@@ -111,6 +111,10 @@ final class SchemaManager
                 ON import_staging_rows (batch_id, email_norm, course_code_norm)
                 WHERE action IS NULL
             SQL,
+            <<<'SQL'
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_import_batches_preview_token
+                ON import_batches (preview_token)
+            SQL,
         ];
 
         $this->pdo->beginTransaction();

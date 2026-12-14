@@ -225,6 +225,51 @@ final class ImportEngine
         }
     }
 
+    /**
+     * Verifies that a preview token was issued for the exact current contents of $filePath
+     * before applying the corresponding batch.
+     */
+    public function applyByPreviewToken(string $filePath, string $previewToken): ImportSummary
+    {
+        $token = trim($previewToken);
+        if ($token === '') {
+            throw new ImportException(
+                'Refused: preview_token is required. Run preview_import on this file first.'
+            );
+        }
+
+        if (!is_file($filePath) || !is_readable($filePath)) {
+            throw new ImportException(
+                sprintf('Refused: file does not exist or is not readable: "%s".', $filePath)
+            );
+        }
+
+        $currentHash = hash_file('sha256', $filePath);
+        if ($currentHash === false) {
+            throw new ImportException(sprintf('Refused: unable to hash file "%s".', $filePath));
+        }
+
+        $stmt = $this->pdo->prepare(
+            'SELECT id, file_sha256 FROM import_batches WHERE preview_token = :token'
+        );
+        $stmt->execute([':token' => $token]);
+        $batch = $stmt->fetch();
+
+        if (!is_array($batch)) {
+            throw new ImportException(
+                'Refused: unknown preview_token. Run preview_import on this file first.'
+            );
+        }
+
+        if (!hash_equals((string) $batch['file_sha256'], $currentHash)) {
+            throw new ImportException(
+                'Refused: preview_token was not issued for this file (file differs or changed since preview). Run preview_import again.'
+            );
+        }
+
+        return $this->applyPersistent((string) $batch['id'], $token);
+    }
+
     private function acquireAdvisoryLock(): void
     {
         $stmt = $this->pdo->prepare('SELECT pg_advisory_xact_lock(:key)');

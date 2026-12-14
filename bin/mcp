@@ -1,0 +1,39 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/vendor/autoload.php';
+
+use App\Config\ConnectionFactory;
+use App\Config\DatabaseConfig;
+use App\Import\CsvRowParser;
+use App\Import\ImportEngine;
+use App\Import\ImportQueryService;
+use App\Import\RowNormalizer;
+use App\Import\RowValidator;
+use App\Mcp\McpServer;
+
+try {
+    $config = DatabaseConfig::fromEnvironment(getenv());
+    $pdo = (new ConnectionFactory())->create($config);
+} catch (Throwable $e) {
+    fwrite(STDERR, sprintf("Failed to connect to database: %s\n", $e->getMessage()));
+    exit(1);
+}
+
+$engine = new ImportEngine(
+    pdo: $pdo,
+    parser: new CsvRowParser(),
+    validator: new RowValidator(new RowNormalizer()),
+);
+
+$server = new McpServer(
+    engine: $engine,
+    queryService: new ImportQueryService($pdo),
+    stdin: STDIN,
+    stdout: STDOUT,
+    stderr: STDERR,
+);
+
+$server->run();

@@ -1,0 +1,19 @@
+# Environment & OS
+.env
+.DS_Store
+Thumbs.db
+
+# PHP / Composer / PHPUnit
+/vendor/
+/.phpunit.cache/
+.phpunit.result.cache
+
+# Node / Vite
+/web/node_modules/
+/web/dist/
+/web/.vite/
+
+# IDE & logs
+.idea/
+.vscode/
+*.log

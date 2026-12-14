@@ -33,8 +33,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    command: ["php", "-S", "0.0.0.0:8080", "-t", "public", "public/index.php"]
-
+    command: ["sh", "-c", "php bin/sync create-schema && php -S 0.0.0.0:8080 -t public public/index.php"]
   web:
     image: node:22
     working_dir: /app/web

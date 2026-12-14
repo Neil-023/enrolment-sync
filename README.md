@@ -30,7 +30,7 @@ Copy `.env.example` to `.env` and adjust values as needed. Connection settings a
 1. Start all services (PostgreSQL 16, PHP 8.4 API, Node 22 Vite UI):
    ```bash
    docker compose up --build -d
-
+   ```
 ## Verify Services
 - Web UI: http://localhost:5173
 - API health check: http://localhost:8080/api/health

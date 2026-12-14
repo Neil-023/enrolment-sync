@@ -27,7 +27,7 @@ While `role_conflict_in_file` flags differing roles for the same `(email, course
 ### 5. Change Detection (`update` vs. `unchanged`) and User Display Names
 When re-importing an existing enrolment with `source_updated_at >= stored`, the brief does not specify whether a changed `first_name` or `last_name` (when enrolment fields themselves are identical) counts as an `update`, or how a multi-course CSV with differing names for the same user should behave.
 
-- **Decision:** Classify a row as `update` if any enrolment field (`role`, `starts_at`, `ends_at`, `status`) changed, or if it is the newest row for that `email` (`source_updated_at >= users.source_updated_at`) and `first_name` or `last_name` changed. Otherwise classify it as `unchanged` and skip writing, keeping repeated imports idempotent.
+- **Decision:** Exclude DB-stale rows first, then rank remaining rows per `email` by `(source_updated_at DESC, line_number ASC)`. Classify a row as `update` if any enrolment field (`role`, `starts_at`, `ends_at`, `status`) changed, or if it is the top-ranked row for that user (`source_updated_at >= users.source_updated_at`) and `first_name` or `last_name` changed. During apply, `users` ranking includes `create`, `update`, and `unchanged` rows so a newer `unchanged` row prevents an older `update` row from overwriting the user's name, while the outer upsert filters to `create`/`update` winners so pure re-imports remain zero-write. Name-only updates also advance `enrolments.source_updated_at`, and `previous_state.applies_user_name` keeps the Web UI diff column aligned with what the backend actually updates.
 
 ### 6. Extra Columns in Input CSVs
 The brief lists 9 input columns, but `sample/enrolments_sample.csv` includes a 10th `notes` column (populated on row 20).
@@ -62,13 +62,21 @@ The brief requires normalising display names and converting offset-free `Pacific
 ## Architecture & Setup Trade-Offs
 
 - **Chunked Streaming into PostgreSQL (`memory_limit=128M`):** To process 200,000 rows within PHP's 128 MB limit, `memory_limit=128M` is enforced in `docker/php/php.ini` from the start and upload limits are raised to `64M` (`post_max_size = 70M`) for large CSV files. CSV rows are streamed via PHP generators, inserted in 1,000-row parameterized batches into PostgreSQL for SQL-based deduplication and diffing, and streamed back out via keyset pagination (`LIMIT 2000`) rather than holding the dataset in PHP arrays.
-- **Zero-Footprint CLI `--dry-run`:** CLI dry runs stage rows into a ``CREATE TEMP TABLE ... ON COMMIT PRESERVE ROWS` (explicitly dropped in a `finally` block after `commit()`, while `--dry-run` always rolls back so zero persistent tables are touched)` inside a transaction that always rolls back. This guarantees zero writes to any persistent table while sharing the exact same SQL classification logic as the persistent HTTP preview workflow.
+
+- **Zero-Footprint CLI `--dry-run` & Post-Commit Streaming:** CLI imports stage rows into a session-scoped `CREATE TEMP TABLE ... ON COMMIT PRESERVE ROWS` (explicitly dropped in a `finally` block). Dry runs stream the classified diff and always roll back so zero persistent tables are touched; live runs execute `COMMIT` *before* streaming `--format=json` to `STDOUT` so a failed commit never emits applied output. Both paths share the exact same SQL classification logic as the persistent HTTP preview workflow.
+
 - **Concurrency Control via `pg_advisory_xact_lock`:** All mutating imports acquire PostgreSQL transaction-scoped advisory lock `7302027` and re-classify against the latest committed database state inside the transaction. Because the lock is transaction-scoped, PostgreSQL releases it automatically on `COMMIT` or `ROLLBACK`, avoiding leaked locks if a worker fails.
+
 - **Multi-Worker Built-in PHP Server:** The `api` container runs PHP's built-in server with `PHP_CLI_SERVER_WORKERS=4` so simultaneous HTTP import requests execute in parallel against PostgreSQL locking instead of blocking each other on a single worker. (In production, PHP-FPM behind Nginx would replace the built-in server.)
+
 - **Explicit TypeScript Strictness:** Added `"strict": true` explicitly to `web/tsconfig.app.json` to match `docs/CONVENTIONS.md`.
+
 - **`rejects.csv` Contents & Fidelity:** `rejects.csv` includes all rows classified as `skip` or `conflict`, preserving the original CSV columns plus appended `line_number`, `action`, `reason`, and `detail` columns so registrars can fix and re-upload records directly. Rows are streamed in 2,000-row chunks using RFC 4180 quoting (`fputcsv` with `$escape = ''`).
-- **Startup Schema Initialization:** The `api` container executes the idempotent `php bin/sync create-schema` before starting the HTTP server so a fresh `docker compose up` is immediately usable via the Web UI without manual setup.
+
+- **Startup Schema Initialization & Fresh-Clone Bootstrap:** On startup, the `api` container auto-installs Composer dependencies if `vendor/autoload.php` is absent (matching `web`'s `npm install`) and runs the idempotent `php bin/sync create-schema` before starting the HTTP server, so a fresh `docker compose up` works out of the box without a `.env` file. `DatabaseConfig` also accepts standard libpq `PG*` variables (`PGHOST`–`PGPASSWORD`) as fallbacks and preserves raw password whitespace without trimming.
+
 - **Server-Side Paginated Preview in Web UI:** Rather than parsing or storing 200,000 rows in browser memory, the React UI fetches paginated, filterable slices (`GET /api/imports/{id}/rows`) directly from PostgreSQL staging. This keeps the browser responsive on large exports while showing field-level before/after diffs (`previous_state`) for `update` rows.
+
 - **MCP Token-to-File Binding (`bin/mcp`):** `apply_import` verifies both the `preview_token` and the current SHA-256 digest of the target file against `import_batches.file_sha256` inside `ImportEngine::applyByPreviewToken()`. This prevents an agent from previewing one file and applying a different or modified file with the same token, while keeping the MCP server dependency-free over stdio JSON-RPC 2.0.
 
 ## What I Would Improve With More Time

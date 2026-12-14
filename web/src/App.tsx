@@ -31,6 +31,7 @@ export function App() {
 
   const loadRows = async (batchId: string, activeFilters: RowFilters) => {
     const requestId = ++requestIdRef.current;
+    setError(null);
     setIsLoadingRows(true);
     try {
       const data = await fetchPreviewRows(batchId, activeFilters);
@@ -72,8 +73,10 @@ export function App() {
     setIsApplying(true);
     try {
       const updated = await applyImportBatch(batch.batch_id, batch.preview_token);
+      const resetFilters: RowFilters = { ...filters, page: 1 };
       setBatch(updated);
-      await loadRows(updated.batch_id, filters);
+      setFilters(resetFilters);
+      await loadRows(updated.batch_id, resetFilters);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to apply import.');
     } finally {
@@ -128,6 +131,7 @@ export function App() {
               onApply={handleApply}
             />
             <PreviewTable
+              key={batch.batch_id}
               rowsResponse={rowsResponse}
               reasonBreakdown={batch.reason_breakdown}
               filters={filters}

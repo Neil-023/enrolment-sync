@@ -87,3 +87,15 @@ Open `http://localhost:5173`:
 2. Review summary counts (`Create`, `Update`, `Unchanged`, `Skip`, `Conflict`), filter by action/reason or search by email/course, and inspect field-level diffs before anything is written.
 3. Click **Download rejects.csv** to export `skip` and `conflict` rows with line numbers and reasons for remediation.
 4. Click **Apply Import** to commit valid creates/updates atomically into PostgreSQL.
+
+## MCP Server (Stdio)
+
+The import core is also exposed as a Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio via `php bin/mcp`:
+
+```bash
+docker compose exec -T api php bin/mcp
+```
+Exposed tools:
+- preview_import ({ "file": "<path>" }): validates and previews a CSV without modifying enrolment tables, returning summary counts, sample issues, and a preview_token.
+
+- apply_import ({ "file": "<path>", "preview_token": "<token>" }): verifies that preview_token was issued for the exact SHA-256 contents of file before applying the batch.

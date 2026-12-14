@@ -10,6 +10,7 @@ I used Gemini as a technical and pair-programming assistant while building this 
 -**PostgreSQL Staging Engine & Concurrency Tests:** Assisted in designing the set-based SQL diff queries (`role_conflict_in_file`, `duplicate_in_file`, `stale_source`, and `DISTINCT ON` user upserts), transaction-scoped `pg_advisory_xact_lock` coordination, streaming JSON CLI writer, and multi-process concurrency integration tests.
 - **HTTP API & Streaming Rejects Export:** Assisted with structuring `ImportQueryService` (paginated preview filtering and chunked CSV streaming), a global-state-free `ImportController` + `HttpRequest`/`HttpResponse` layer, and end-to-end API integration tests.
 - **React + TypeScript Web UI:** Assisted with scaffolding the strict-TypeScript API client (`web/src/api/client.ts`), filterable paginated diff preview table with field-level before/after diff rendering, upload form, and summary cards.
+- **Stdio MCP Server:** Assisted with implementing the zero-dependency JSON-RPC 2.0 stdio transport (`src/Mcp/McpServer.php`, `bin/mcp`), SHA-256 preview-token verification in `ImportEngine::applyByPreviewToken()`, and integration tests covering token/file-mismatch refusals.
 
 ## Where AI Output Needed Correcting
 

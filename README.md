@@ -1,9 +1,41 @@
-# Enrolment Sync: starter
+# Enrolment Sync
 
-Replace this file with your own README (see the challenge brief for what it must contain).
+A Student Information System (SIS) CSV enrolment sync tool that validates, previews diffs, and applies enrolments into PostgreSQL 16 via a shared PHP 8.4 import core, CLI, HTTP API, and React + TypeScript (Vite) web UI.
 
-Provided:
+## Prerequisites
 
-- `docker-compose.yml`: PostgreSQL 16, a PHP 8.4 service and a Node 22 service. Extend it.
-- `sample/enrolments_sample.csv`: a small example export. Real files are larger and messier.
-- `docs/CONVENTIONS.md`: coding conventions for this project.
+- Docker & Docker Compose
+- Git
+
+*(PHP 8.4, Composer, Node 22, and PostgreSQL 16 all run inside Docker containers—no local runtimes required.)*
+
+## Configuration
+
+Copy `.env.example` to `.env` and adjust values as needed. Connection settings are read from environment variables and are never hard-coded:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `DB_HOST` | `db` | PostgreSQL hostname (inside Docker network) |
+| `DB_PORT` | `5432` | PostgreSQL container port |
+| `DB_PORT_EXTERNAL` | `5432` | Host port mapped to PostgreSQL |
+| `DB_USER` | `sync` | PostgreSQL username |
+| `DB_PASSWORD` | `sync` | PostgreSQL password |
+| `DB_NAME` | `sync` | PostgreSQL database name |
+| `API_PORT` | `8080` | Host port mapped to the PHP HTTP API |
+| `WEB_PORT` | `5173` | Host port mapped to the Vite dev server |
+| `VITE_API_URL` | `http://localhost:8080` | API base URL used by the web UI |
+
+## Setup & Running
+
+1. Start all services (PostgreSQL 16, PHP 8.4 API, Node 22 Vite UI):
+   ```bash
+   docker compose up --build -d
+
+## Verify Services
+- Web UI: http://localhost:5173
+- API health check: http://localhost:8080/api/health
+
+## Running Tests
+- docker compose exec -T api vendor/bin/phpunit
+- docker compose run --rm --no-deps web npx tsc --noEmit
+

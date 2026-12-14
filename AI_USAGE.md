@@ -7,6 +7,8 @@ I used Gemini as a technical and pair-programming assistant while building this 
 - **Reviewing the Brief & Sample Data:** Used AI to break down the requirements, surface ambiguities in the specification (such as additive upserts across multiple exporting systems and `role_conflict_in_file` taking precedence over `stale_source` on rows 15–16 of `sample/enrolments_sample.csv`), and identify edge cases like `Pacific/Auckland` daylight-saving transitions and Unicode NFC normalisation.
 - **Docker & Initial Project Setup:** Used AI to draft the PHP 8.4 Dockerfile (`pdo_pgsql`, `intl`, Composer), `php.ini` resource limits, `docker-compose.yml`, and the Vite + React + TypeScript scaffolding steps.
 - **Schema, Parsing & Validation Layer:** Assisted with drafting idempotent PostgreSQL DDL (`SchemaManager`), streaming `fgetcsv` parsing (including PHP 8.4's explicit `$escape` parameter), Unicode NFC normalisation, and `Pacific/Auckland` DST round-trip validation tests.
+-**PostgreSQL Staging Engine & Concurrency Tests:** Assisted in designing the set-based SQL diff queries (`role_conflict_in_file`, `duplicate_in_file`, `stale_source`, and `DISTINCT ON` user upserts), transaction-scoped `pg_advisory_xact_lock` coordination, streaming JSON CLI writer, and multi-process concurrency integration tests.
+- **HTTP API & Streaming Rejects Export:** Assisted with structuring `ImportQueryService` (paginated preview filtering and chunked CSV streaming), a global-state-free `ImportController` + `HttpRequest`/`HttpResponse` layer, and end-to-end API integration tests.
 
 ## Where AI Output Needed Correcting
 
@@ -21,7 +23,5 @@ I used Gemini as a technical and pair-programming assistant while building this 
 3. **POST Size Headroom in `php.ini`:**
    - **What went wrong:** Both `upload_max_filesize` and `post_max_size` were initially set to `64M`, leaving no headroom for HTTP `multipart/form-data` boundaries and form fields on a 64 MB upload.
    - **How I noticed & fixed it:** While reviewing the generated `docker/php/php.ini` directives, I bumped `post_max_size` to `70M` so multipart overhead does not reject a valid 64 MB file.
-
-4. **PostgreSQL Staging Engine & Concurrency Tests:** Assisted in designing the set-based SQL diff queries (`role_conflict_in_file`, `duplicate_in_file`, `stale_source`, and `DISTINCT ON` user upserts), transaction-scoped `pg_advisory_xact_lock` coordination, streaming JSON CLI writer, and multi-process concurrency integration tests.
 
 *(I will keep updating this log as I build and test the core import pipeline, CLI, and frontend.)*

@@ -64,3 +64,15 @@ Verify large-file streaming under the strict memory_limit=128M constraint:
 ```bash
 docker compose exec -T api php -d memory_limit=128M tests/benchmark_200k.php
 ```
+
+## HTTP API
+Base URL: `http://localhost:8080`
+
+| Method & Path | Description |
+| :--- | :--- |
+| `GET /api/health` | Health check |
+| `POST /api/imports` | Upload CSV (`multipart/form-data`, field `file`) and generate a persisted diff preview |
+| `GET /api/imports/{batchId}` | Fetch batch summary and action/reason counts |
+| `GET /api/imports/{batchId}/rows` | Paginated preview rows (`?action=&reason=&search=&page=1&per_page=50`) |
+| `POST /api/imports/{batchId}/apply` | Apply a previewed batch inside a PostgreSQL advisory lock |
+| `GET /api/imports/{batchId}/rejects.csv` | Stream `skip` and `conflict` rows as CSV for remediation |

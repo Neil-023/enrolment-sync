@@ -70,3 +70,10 @@ The brief requires normalising display names and converting offset-free `Pacific
 - **Startup Schema Initialization:** The `api` container executes the idempotent `php bin/sync create-schema` before starting the HTTP server so a fresh `docker compose up` is immediately usable via the Web UI without manual setup.
 - **Server-Side Paginated Preview in Web UI:** Rather than parsing or storing 200,000 rows in browser memory, the React UI fetches paginated, filterable slices (`GET /api/imports/{id}/rows`) directly from PostgreSQL staging. This keeps the browser responsive on large exports while showing field-level before/after diffs (`previous_state`) for `update` rows.
 - **MCP Token-to-File Binding (`bin/mcp`):** `apply_import` verifies both the `preview_token` and the current SHA-256 digest of the target file against `import_batches.file_sha256` inside `ImportEngine::applyByPreviewToken()`. This prevents an agent from previewing one file and applying a different or modified file with the same token, while keeping the MCP server dependency-free over stdio JSON-RPC 2.0.
+
+## What I Would Improve With More Time
+
+- **Production Web Server:** Replace PHP's multi-worker built-in server (`PHP_CLI_SERVER_WORKERS=4`) with PHP-FPM behind Nginx for production-grade timeouts, request buffering, and graceful worker restarts.
+- **Staging Table Retention:** Add a scheduled cleanup job (or TTL) to purge old `import_batches` and `import_staging_rows` records after a configurable retention window so large 200k-row uploads do not grow storage indefinitely.
+- **Frontend Automated Tests:** Add Vitest + React Testing Library tests covering file upload validation, filter state transitions, and diff rendering alongside the existing backend unit and integration test suites.
+- **Optional Soft-Deactivation Mode:** If a single authoritative SIS ever requires full-snapshot reconciliation, add an opt-in `--reconcile-missing` mode scoped by source system rather than implicitly deleting rows from multi-SIS exports.

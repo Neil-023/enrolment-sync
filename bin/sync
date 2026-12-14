@@ -1,0 +1,24 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/vendor/autoload.php';
+
+use App\Cli\Application;
+use App\Config\ConnectionFactory;
+use App\Config\DatabaseConfig;
+
+$env = getenv();
+$connectionProvider = static function () use ($env): PDO {
+    $config = DatabaseConfig::fromEnvironment($env);
+    return (new ConnectionFactory())->create($config);
+};
+
+$app = new Application(
+    connectionProvider: $connectionProvider,
+    stdout: STDOUT,
+    stderr: STDERR,
+);
+
+exit($app->run($argv));

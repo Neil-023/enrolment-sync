@@ -12,8 +12,7 @@ final class ImportQueryService
 
     public function __construct(
         private readonly PDO $pdo,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array<string, mixed>|null
@@ -23,7 +22,9 @@ final class ImportQueryService
         $stmt = $this->pdo->prepare(
             'SELECT id, filename, file_sha256, preview_token, status, total_rows,
                     created_count, updated_count, unchanged_count, skipped_count,
-                    conflict_count, created_at, applied_at
+                    conflict_count,
+                    to_char(created_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS created_at,
+                    to_char(applied_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS applied_at
              FROM import_batches
              WHERE id = :id'
         );

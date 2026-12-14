@@ -57,7 +57,7 @@ $request = new HttpRequest(
     method: $method,
     path: $path,
     query: $query,
-    rawBody: (string) file_get_contents('php://input'),
+    rawBody: $method === 'POST' ? (string) file_get_contents('php://input') : '',
     uploadedFile: $uploadedFile,
 );
 

@@ -20,8 +20,7 @@ final class ImportController
     public function __construct(
         private readonly ImportEngine $engine,
         private readonly ImportQueryService $queryService,
-    ) {
-    }
+    ) {}
 
     public function handle(HttpRequest $request): HttpResponse
     {
@@ -81,8 +80,8 @@ final class ImportController
             return HttpResponse::json(422, ['error' => $e->getMessage()]);
         } catch (PDOException) {
             return HttpResponse::json(500, ['error' => 'Database error while processing import preview.']);
-        } catch (Throwable $e) {
-            return HttpResponse::json(500, ['error' => $e->getMessage()]);
+        } catch (Throwable) {
+            return HttpResponse::json(500, ['error' => 'Unexpected error while processing import preview.']);
         }
     }
 
@@ -92,7 +91,12 @@ final class ImportController
             return HttpResponse::json(400, ['error' => 'Invalid batch ID format.']);
         }
 
-        $summary = $this->queryService->getBatchSummary($batchId);
+        try {
+            $summary = $this->queryService->getBatchSummary($batchId);
+        } catch (PDOException) {
+            return HttpResponse::json(500, ['error' => 'Database error while fetching import batch.']);
+        }
+
         if ($summary === null) {
             return HttpResponse::json(404, ['error' => 'Import batch not found.']);
         }
@@ -123,14 +127,18 @@ final class ImportController
         $page = isset($query['page']) && ctype_digit($query['page']) ? (int) $query['page'] : 1;
         $perPage = isset($query['per_page']) && ctype_digit($query['per_page']) ? (int) $query['per_page'] : 50;
 
-        $result = $this->queryService->getPreviewRows(
-            batchId: $batchId,
-            action: $action,
-            reason: $reason,
-            search: $search,
-            page: $page,
-            perPage: $perPage,
-        );
+        try {
+            $result = $this->queryService->getPreviewRows(
+                batchId: $batchId,
+                action: $action,
+                reason: $reason,
+                search: $search,
+                page: $page,
+                perPage: $perPage,
+            );
+        } catch (PDOException) {
+            return HttpResponse::json(500, ['error' => 'Database error while fetching preview rows.']);
+        }
 
         if ($result === null) {
             return HttpResponse::json(404, ['error' => 'Import batch not found.']);
@@ -149,11 +157,15 @@ final class ImportController
         if (trim($rawBody) !== '') {
             try {
                 $decoded = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
-                if (is_array($decoded) && isset($decoded['preview_token']) && is_string($decoded['preview_token'])) {
-                    $previewToken = $decoded['preview_token'];
-                }
             } catch (Throwable) {
                 return HttpResponse::json(400, ['error' => 'Request body must be valid JSON.']);
+            }
+
+            if (is_array($decoded) && array_key_exists('preview_token', $decoded)) {
+                if (!is_string($decoded['preview_token'])) {
+                    return HttpResponse::json(400, ['error' => 'Field "preview_token" must be a string.']);
+                }
+                $previewToken = $decoded['preview_token'];
             }
         }
 
@@ -167,6 +179,8 @@ final class ImportController
             return HttpResponse::json($code, ['error' => $e->getMessage()]);
         } catch (PDOException) {
             return HttpResponse::json(500, ['error' => 'Database error while applying import.']);
+        } catch (Throwable) {
+            return HttpResponse::json(500, ['error' => 'Unexpected error while applying import.']);
         }
     }
 
@@ -176,7 +190,13 @@ final class ImportController
             return HttpResponse::json(400, ['error' => 'Invalid batch ID format.']);
         }
 
-        if (!$this->queryService->batchExists($batchId)) {
+        try {
+            $exists = $this->queryService->batchExists($batchId);
+        } catch (PDOException) {
+            return HttpResponse::json(500, ['error' => 'Database error while preparing rejects export.']);
+        }
+
+        if (!$exists) {
             return HttpResponse::json(404, ['error' => 'Import batch not found.']);
         }
 

@@ -256,6 +256,97 @@ final class ImportEngineTest extends TestCase
      * @param list<string> $argv
      * @return array{0:int,1:string,2:string}
      */
+
+    public function testMultiCourseUserApplyMatchesPreviewWhenNewerRowIsUnchanged(): void
+    {
+        // Seed user at T1 in CS101 and at T3 in MATH200 with first_name='Old'.
+        $seedCsv = implode("\n", [
+            'email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at',
+            'multi@example.com,Old,Name,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-01T08:00:00',
+            'multi@example.com,Old,Name,MATH200,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-01T08:00:00',
+        ]) . "\n";
+
+        $seedFile = $this->writeTempCsv($seedCsv);
+
+        // Next CSV: CS101 updated at T2 with older name 'NameA', while MATH200 at T3 is unchanged with 'Old'.
+        // Preview predicts CS101 updates status only (not name); apply must NOT overwrite first_name with 'NameA'.
+        $nextCsv = implode("\n", [
+            'email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at',
+            'multi@example.com,NameA,Name,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,suspended,2026-02-10T08:00:00',
+            'multi@example.com,Old,Name,MATH200,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-20T08:00:00',
+        ]) . "\n";
+
+        $nextFile = $this->writeTempCsv($nextCsv);
+
+        try {
+            [$seedCode, , $seedErr] = $this->runCli(['bin/sync', 'import', '--file', $seedFile, '--format=json']);
+            self::assertSame(Application::EXIT_SUCCESS, $seedCode, $seedErr);
+
+            [$applyCode, $applyOut, $applyErr] = $this->runCli(['bin/sync', 'import', '--file', $nextFile, '--format=json']);
+            self::assertSame(Application::EXIT_SUCCESS, $applyCode, $applyErr);
+
+            /** @var array{rows: list<array{line:int,action:string,reason:string}>} $decoded */
+            $decoded = json_decode($applyOut, true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame('update', $decoded['rows'][0]['action']);
+            self::assertSame('unchanged', $decoded['rows'][1]['action']);
+
+            $firstName = (string) $this->pdo->query(
+                "SELECT first_name FROM users WHERE email = 'multi@example.com'"
+            )->fetchColumn();
+            self::assertSame('Old', $firstName);
+        } finally {
+            @unlink($seedFile);
+            @unlink($nextFile);
+        }
+    }
+
+    public function testDbStaleRowDoesNotBlockValidNameUpdateOnAnotherCourse(): void
+    {
+        // Seed CS101 at T1 and MATH200 at T5 (newer).
+        $seedCsv = implode("\n", [
+            'email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at',
+            'multi2@example.com,Old,Name,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-01T08:00:00',
+            'multi2@example.com,Old,Name,MATH200,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-25T08:00:00',
+        ]) . "\n";
+
+        // Move users.source_updated_at back to T1 to simulate user name older than CS101's T2 update
+        // while MATH200's enrolment sits at T5.
+        $nextCsv = implode("\n", [
+            'email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at',
+            'multi2@example.com,NewName,Name,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-10T08:00:00',
+            'multi2@example.com,StaleName,Name,MATH200,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-15T08:00:00',
+        ]) . "\n";
+
+        $seedFile = $this->writeTempCsv($seedCsv);
+        $nextFile = $this->writeTempCsv($nextCsv);
+
+        try {
+            [$seedCode, , $seedErr] = $this->runCli(['bin/sync', 'import', '--file', $seedFile, '--format=json']);
+            self::assertSame(Application::EXIT_SUCCESS, $seedCode, $seedErr);
+
+            $this->pdo->exec(
+                "UPDATE users SET source_updated_at = '2026-01-31T19:00:00Z' WHERE email = 'multi2@example.com'"
+            );
+
+            [$applyCode, $applyOut, $applyErr] = $this->runCli(['bin/sync', 'import', '--file', $nextFile, '--format=json']);
+            self::assertSame(Application::EXIT_SUCCESS, $applyCode, $applyErr);
+
+            /** @var array{rows: list<array{line:int,action:string,reason:string}>} $decoded */
+            $decoded = json_decode($applyOut, true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame(['line' => 1, 'action' => 'update', 'reason' => 'ok'], $decoded['rows'][0]);
+            self::assertSame(['line' => 2, 'action' => 'skip', 'reason' => 'stale_source'], $decoded['rows'][1]);
+
+            $firstName = (string) $this->pdo->query(
+                "SELECT first_name FROM users WHERE email = 'multi2@example.com'"
+            )->fetchColumn();
+            self::assertSame('NewName', $firstName);
+        } finally {
+            @unlink($seedFile);
+            @unlink($nextFile);
+        }
+    }
+
+
     private function runCli(array $argv): array
     {
         $stdout = fopen('php://memory', 'r+');

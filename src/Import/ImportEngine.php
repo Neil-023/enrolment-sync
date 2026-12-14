@@ -28,6 +28,12 @@ final class ImportEngine
      *
      * @param callable(list<array{line_number:int,action:string,reason:string,detail:?string}>): void|null $onRowChunk
      */
+    /**
+     * Runs a CLI import using a transaction-scoped TEMP TABLE.
+     * Dry runs always roll back so the persistent database is never modified.
+     *
+     * @param callable(list<array{line_number:int,action:string,reason:string,detail:?string}>): void|null $onRowChunk
+     */
     public function runCliImport(
         string $filePath,
         bool $dryRun,
@@ -37,6 +43,7 @@ final class ImportEngine
         $batchId = $this->generateUuidV4();
 
         $this->pdo->beginTransaction();
+        $tempCreated = false;
 
         try {
             if (!$dryRun) {
@@ -44,6 +51,7 @@ final class ImportEngine
             }
 
             $this->createTempStagingTable();
+            $tempCreated = true;
             $this->streamIntoStaging($stream, self::TEMP_STAGING_TABLE, $batchId, storeRawRow: false);
             $this->createTempStagingIndexes();
 
@@ -61,14 +69,17 @@ final class ImportEngine
                 status: $dryRun ? 'previewed' : 'applied',
             );
 
-            if ($onRowChunk !== null) {
-                $this->streamClassifiedRows(self::TEMP_STAGING_TABLE, $batchId, $onRowChunk);
-            }
-
             if ($dryRun) {
+                if ($onRowChunk !== null) {
+                    $this->streamClassifiedRows(self::TEMP_STAGING_TABLE, $batchId, $onRowChunk);
+                }
                 $this->pdo->rollBack();
+                $tempCreated = false;
             } else {
                 $this->pdo->commit();
+                if ($onRowChunk !== null) {
+                    $this->streamClassifiedRows(self::TEMP_STAGING_TABLE, $batchId, $onRowChunk);
+                }
             }
 
             return $summary;
@@ -76,9 +87,14 @@ final class ImportEngine
             $stream->close();
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
+                $tempCreated = false;
             }
 
             throw $e;
+        } finally {
+            if ($tempCreated && !$this->pdo->inTransaction()) {
+                $this->pdo->exec('DROP TABLE IF EXISTS pg_temp.cli_import_staging');
+            }
         }
     }
 
@@ -298,7 +314,7 @@ final class ImportEngine
                 reason TEXT NULL,
                 detail TEXT NULL,
                 previous_state JSONB NULL
-            ) ON COMMIT DROP
+            ) ON COMMIT PRESERVE ROWS
             SQL
         );
     }
@@ -470,7 +486,7 @@ final class ImportEngine
         $this->assertStagingTable($table);
 
         $diffSql = <<<SQL
-            WITH candidates AS (
+            WITH base AS (
                 SELECT
                     s.line_number,
                     s.email_norm,
@@ -482,94 +498,112 @@ final class ImportEngine
                     s.ends_at_utc,
                     s.status_norm,
                     s.source_updated_at_utc,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY s.email_norm
-                        ORDER BY s.source_updated_at_utc DESC, s.line_number ASC
-                    ) AS user_rank
+                    u.first_name AS db_first_name,
+                    u.last_name AS db_last_name,
+                    u.source_updated_at AS db_user_updated_at,
+                    e.id AS enrolment_id,
+                    e.role AS db_role,
+                    e.starts_at AS db_starts_at,
+                    e.ends_at AS db_ends_at,
+                    e.status AS db_status,
+                    e.source_updated_at AS db_enrolment_updated_at,
+                    COALESCE(e.id IS NOT NULL AND s.source_updated_at_utc < e.source_updated_at, FALSE) AS is_db_stale
                 FROM {$table} AS s
+                LEFT JOIN users AS u ON u.email = s.email_norm
+                LEFT JOIN courses AS crs ON crs.code = s.course_code_norm
+                LEFT JOIN enrolments AS e ON e.user_id = u.id AND e.course_id = crs.id
                 WHERE s.batch_id = :batch_id_cte
                   AND s.action IS NULL
+            ),
+            candidates AS (
+                SELECT
+                    b.*,
+                    CASE
+                        WHEN b.is_db_stale THEN NULL
+                        ELSE ROW_NUMBER() OVER (
+                            PARTITION BY b.email_norm, b.is_db_stale
+                            ORDER BY b.source_updated_at_utc DESC, b.line_number ASC
+                        )
+                    END AS user_rank
+                FROM base AS b
             ),
             evaluated AS (
                 SELECT
                     c.line_number,
                     CASE
-                        WHEN e.id IS NULL THEN 'create'
-                        WHEN c.source_updated_at_utc < e.source_updated_at THEN 'skip'
+                        WHEN c.enrolment_id IS NULL THEN 'create'
+                        WHEN c.is_db_stale THEN 'skip'
                         WHEN (
-                            e.role IS DISTINCT FROM c.role_norm
-                            OR e.starts_at IS DISTINCT FROM c.starts_at_utc
-                            OR e.ends_at IS DISTINCT FROM c.ends_at_utc
-                            OR e.status IS DISTINCT FROM c.status_norm
+                            c.db_role IS DISTINCT FROM c.role_norm
+                            OR c.db_starts_at IS DISTINCT FROM c.starts_at_utc
+                            OR c.db_ends_at IS DISTINCT FROM c.ends_at_utc
+                            OR c.db_status IS DISTINCT FROM c.status_norm
                             OR (
                                 c.user_rank = 1
-                                AND c.source_updated_at_utc >= u.source_updated_at
+                                AND c.source_updated_at_utc >= c.db_user_updated_at
                                 AND (
-                                    u.first_name IS DISTINCT FROM c.first_name_norm
-                                    OR u.last_name IS DISTINCT FROM c.last_name_norm
+                                    c.db_first_name IS DISTINCT FROM c.first_name_norm
+                                    OR c.db_last_name IS DISTINCT FROM c.last_name_norm
                                 )
                             )
                         ) THEN 'update'
                         ELSE 'unchanged'
                     END AS computed_action,
                     CASE
-                        WHEN e.id IS NOT NULL AND c.source_updated_at_utc < e.source_updated_at THEN 'stale_source'
+                        WHEN c.is_db_stale THEN 'stale_source'
                         ELSE 'ok'
                     END AS computed_reason,
                     CASE
-                        WHEN e.id IS NULL THEN 'New enrolment'
-                        WHEN c.source_updated_at_utc < e.source_updated_at THEN
+                        WHEN c.enrolment_id IS NULL THEN 'New enrolment'
+                        WHEN c.is_db_stale THEN
                             'Stored enrolment is newer ('
-                            || to_char(e.source_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                            || to_char(c.db_enrolment_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
                             || ')'
                         WHEN (
-                            e.role IS DISTINCT FROM c.role_norm
-                            OR e.starts_at IS DISTINCT FROM c.starts_at_utc
-                            OR e.ends_at IS DISTINCT FROM c.ends_at_utc
-                            OR e.status IS DISTINCT FROM c.status_norm
+                            c.db_role IS DISTINCT FROM c.role_norm
+                            OR c.db_starts_at IS DISTINCT FROM c.starts_at_utc
+                            OR c.db_ends_at IS DISTINCT FROM c.ends_at_utc
+                            OR c.db_status IS DISTINCT FROM c.status_norm
                             OR (
                                 c.user_rank = 1
-                                AND c.source_updated_at_utc >= u.source_updated_at
+                                AND c.source_updated_at_utc >= c.db_user_updated_at
                                 AND (
-                                    u.first_name IS DISTINCT FROM c.first_name_norm
-                                    OR u.last_name IS DISTINCT FROM c.last_name_norm
+                                    c.db_first_name IS DISTINCT FROM c.first_name_norm
+                                    OR c.db_last_name IS DISTINCT FROM c.last_name_norm
                                 )
                             )
                         ) THEN concat_ws(
                             '; ',
-                            CASE WHEN c.user_rank = 1 AND c.source_updated_at_utc >= u.source_updated_at
-                                      AND u.first_name IS DISTINCT FROM c.first_name_norm
-                                THEN 'first_name: ' || u.first_name || ' -> ' || c.first_name_norm END,
-                            CASE WHEN c.user_rank = 1 AND c.source_updated_at_utc >= u.source_updated_at
-                                      AND u.last_name IS DISTINCT FROM c.last_name_norm
-                                THEN 'last_name: ' || u.last_name || ' -> ' || c.last_name_norm END,
-                            CASE WHEN e.role IS DISTINCT FROM c.role_norm
-                                THEN 'role: ' || e.role || ' -> ' || c.role_norm END,
-                            CASE WHEN e.starts_at IS DISTINCT FROM c.starts_at_utc
+                            CASE WHEN c.user_rank = 1 AND c.source_updated_at_utc >= c.db_user_updated_at
+                                      AND c.db_first_name IS DISTINCT FROM c.first_name_norm
+                                THEN 'first_name: ' || c.db_first_name || ' -> ' || c.first_name_norm END,
+                            CASE WHEN c.user_rank = 1 AND c.source_updated_at_utc >= c.db_user_updated_at
+                                      AND c.db_last_name IS DISTINCT FROM c.last_name_norm
+                                THEN 'last_name: ' || c.db_last_name || ' -> ' || c.last_name_norm END,
+                            CASE WHEN c.db_role IS DISTINCT FROM c.role_norm
+                                THEN 'role: ' || c.db_role || ' -> ' || c.role_norm END,
+                            CASE WHEN c.db_starts_at IS DISTINCT FROM c.starts_at_utc
                                 THEN 'starts_at changed' END,
-                            CASE WHEN e.ends_at IS DISTINCT FROM c.ends_at_utc
+                            CASE WHEN c.db_ends_at IS DISTINCT FROM c.ends_at_utc
                                 THEN 'ends_at changed' END,
-                            CASE WHEN e.status IS DISTINCT FROM c.status_norm
-                                THEN 'status: ' || e.status || ' -> ' || c.status_norm END
+                            CASE WHEN c.db_status IS DISTINCT FROM c.status_norm
+                                THEN 'status: ' || c.db_status || ' -> ' || c.status_norm END
                         )
                         ELSE 'No changes'
                     END AS computed_detail,
                     CASE
-                        WHEN e.id IS NOT NULL THEN jsonb_build_object(
-                            'first_name', u.first_name,
-                            'last_name', u.last_name,
-                            'role', e.role,
-                            'starts_at', to_char(e.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-                            'ends_at', to_char(e.ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-                            'status', e.status,
-                            'source_updated_at', to_char(e.source_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                        WHEN c.enrolment_id IS NOT NULL THEN jsonb_build_object(
+                            'first_name', c.db_first_name,
+                            'last_name', c.db_last_name,
+                            'role', c.db_role,
+                            'starts_at', to_char(c.db_starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                            'ends_at', to_char(c.db_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                            'status', c.db_status,
+                            'source_updated_at', to_char(c.db_enrolment_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
                         )
                         ELSE NULL
                     END AS prev_state
                 FROM candidates AS c
-                LEFT JOIN users AS u ON u.email = c.email_norm
-                LEFT JOIN courses AS crs ON crs.code = c.course_code_norm
-                LEFT JOIN enrolments AS e ON e.user_id = u.id AND e.course_id = crs.id
             )
             UPDATE {$table} AS s
             SET action = ev.computed_action,
@@ -613,7 +647,7 @@ final class ImportEngine
                 s.source_updated_at_utc
             FROM {$table} AS s
             WHERE s.batch_id = :batch_id
-              AND s.action IN ('create', 'update')
+              AND s.action IN ('create', 'update', 'unchanged')
             ORDER BY s.email_norm, s.source_updated_at_utc DESC, s.line_number ASC
             ON CONFLICT (email) DO UPDATE
             SET first_name = EXCLUDED.first_name,
@@ -660,6 +694,7 @@ final class ImportEngine
                   OR enrolments.starts_at IS DISTINCT FROM EXCLUDED.starts_at
                   OR enrolments.ends_at IS DISTINCT FROM EXCLUDED.ends_at
                   OR enrolments.status IS DISTINCT FROM EXCLUDED.status
+                  OR EXCLUDED.source_updated_at > enrolments.source_updated_at
               )
             SQL;
         $this->pdo->prepare($enrolmentsSql)->execute([':batch_id' => $batchId]);

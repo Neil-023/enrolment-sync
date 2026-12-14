@@ -21,7 +21,7 @@ final readonly class ImportSummary
     }
 
     /**
-     * @return array<string, int|bool|string|null>
+     * @return array<string, mixed>
      */
     public function toArray(): array
     {

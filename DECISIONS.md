@@ -1,13 +1,13 @@
 # Decisions & Ambiguities
 
-This document covers the gaps and ambiguities I found in the challenge brief, how I chose to handle them, and the main technical trade-offs behind the setup.
+This document covers the gaps and ambiguities I found in the challenge brief, how I chose to resolve them, and the main technical trade-offs behind the implementation.
 
 ## Ambiguities in the Brief
 
 ### 1. Upserts vs. Deleting Missing Records
 The brief mentions that *"after an import, the database must match the file"* while also noting that *"files come from several exporting systems."* However, the diff specification (`create`, `update`, `unchanged`, `skip`, `conflict`) has no `delete` action for records absent from a CSV.
 
-- **Decision:** Treat each import as an additive upsert keyed on `(email, course_code)`. Enrolments missing from a file are left untouched so importing from one SIS does not wipe out enrolments managed by another.
+- **Decision:** Treat each import as an additive upsert keyed on `(email, course_code)`. Enrolments missing from a file are left untouched so importing from one SIS does not wipe out records managed by another.
 
 ### 2. Duplicate Rows Within the Same File
 One general rule says *"never overwrite stored data with older data,"* while the CLI specification states that for `duplicate_in_file`, *"the first occurrence wins and the later row is skipped,"* and `stale_source` applies when a later duplicate has an older `source_updated_at`.
@@ -19,36 +19,50 @@ In `sample/enrolments_sample.csv`, row 15 (`user15@example.com`, `ENG120`, `assi
 
 - **Decision:** Normalise email casing before grouping rows. Because `stale_source` only applies when email, course, **and role** match, rows sharing `(email, course_code)` with different roles are all flagged as `conflict` (`role_conflict_in_file`), regardless of their timestamps.
 
-### 4. Extra Columns in Input CSVs
-The brief lists 9 input columns, but `sample/enrolments_sample.csv` includes a 10th `notes` column (used on row 20).
+### 4. Role Changes Across Separate Imports
+While `role_conflict_in_file` flags differing roles for the same `(email, course_code)` within a single file, the brief does not prohibit a user changing roles over time across separate imports.
 
-- **Decision:** Map CSV columns by normalized header name instead of column position. Extra unrecognised columns are ignored during import rather than failing the row.
+- **Decision:** Flag differing roles within the same file as `conflict` (`role_conflict_in_file`). Across separate imports, a row with a newer `source_updated_at` and a changed role is treated as a valid `update`, while an older timestamp is skipped as `stale_source`.
 
-### 5. Validation Order and Fixed Reason Codes
-A malformed row can break more than one rule at once (for example, an empty `last_name` and an invalid `email`), and the JSON output schema defines a fixed list of 8 reason codes without separate codes for invalid `role` or `status` values.
+### 5. Change Detection (`update` vs. `unchanged`) and User Display Names
+When re-importing an existing enrolment with `source_updated_at >= stored`, the brief does not specify whether a changed `first_name` or `last_name` (when enrolment fields themselves are identical) counts as an `update`, or how a multi-course CSV with differing names for the same user should behave.
 
-- **Decision:** Run row validation in a fixed order—`missing_field` -> `invalid_email` -> `bad_date` -> `ends_before_start`—and stop on the first failure. Failed rows are excluded from duplicate and role-conflict checks. *(Mapping for invalid `role` and `status` values will be finalized alongside the validator.)*
+- **Decision:** Classify a row as `update` if any enrolment field (`role`, `starts_at`, `ends_at`, `status`) changed, or if it is the newest row for that `email` (`source_updated_at >= users.source_updated_at`) and `first_name` or `last_name` changed. Otherwise classify it as `unchanged` and skip writing, keeping repeated imports idempotent.
 
-### 6. Display Name Normalisation and `Pacific/Auckland` DST Edge Cases
-The brief requires normalising display names and converting `Pacific/Auckland` local timestamps (with no offset) to UTC, without defining casing rules or daylight-saving edge cases.
+### 6. Extra Columns in Input CSVs
+The brief lists 9 input columns, but `sample/enrolments_sample.csv` includes a 10th `notes` column (populated on row 20).
 
-- **Decision:** Normalise display names using Unicode NFC (`ext-intl`), trim leading/trailing whitespace (including non-breaking spaces), and collapse repeated internal spaces while keeping existing casing and punctuation intact (such as `O'Brien` or Māori macrons). For `Pacific/Auckland` timestamps, non-existent spring-forward times will be rejected as `bad_date` via round-trip date checks, and fall-back overlap handling will be documented with the timestamp parser.
+- **Decision:** Map CSV columns by normalized header name instead of column position. Extra unrecognised columns are tolerated and ignored during persistence rather than failing the row.
+
+### 7. Validation Precedence and Fixed Reason Codes
+A malformed row can violate several rules at once, and the JSON output schema defines a fixed list of 8 reason codes without separate codes for invalid `role`, invalid `status`, malformed CSV column counts, or invalid UTF-8 bytes.
+
+- **Decision:** Validate rows in a fixed order and stop at the first failure so invalid rows never participate in duplicate or role-conflict checks:
+  1. Malformed CSV structure or invalid UTF-8 bytes
+  2. Empty required field (`missing_field`)
+  3. Invalid `role` or `status` value
+  4. Invalid email address (`invalid_email`)
+  5. Invalid timestamp (`bad_date`)
+  6. `ends_at < starts_at` (`ends_before_start`)
+
+  Invalid `role`, invalid `status`, malformed rows, and invalid UTF-8 map to `skip` / `missing_field` to stay strictly within the 8-code JSON schema, while recording a specific human-readable `detail` message for the Web UI and `rejects.csv`.
+
+### 8. Course Code Normalisation and Equal Start/End Timestamps
+The brief does not state whether `course_code` matching is case-sensitive or whether `ends_at == starts_at` is valid.
+
+- **Decision:** Normalise `course_code` by trimming, collapsing internal whitespace, and uppercasing (`cs101` -> `CS101`) so case variants do not split courses or hide `role_conflict_in_file`. Allow `ends_at == starts_at` because only `ends_at < starts_at` triggers `ends_before_start` (enforced both in `RowValidator` and in PostgreSQL via `CHECK (ends_at >= starts_at)`).
+
+### 9. Display Name Normalisation and `Pacific/Auckland` DST Edge Cases
+The brief requires normalising display names and converting offset-free `Pacific/Auckland` local timestamps to UTC, without defining casing rules, explicit offsets, or daylight-saving transitions.
+
+- **Decision:**
+  - **Display names:** Normalise using Unicode NFC (`ext-intl`), trim leading/trailing whitespace (including non-breaking spaces), and collapse repeated internal spaces while preserving existing casing and punctuation (such as `O'Brien` or Māori macrons).
+  - **Timestamps:** Reject values containing explicit offsets (`Z`, `+13:00`) or missing time components as `bad_date`. Detect non-existent DST spring-forward times (such as `2026-09-27T02:30:00`) via local round-trip checks and reject them as `bad_date`. Ambiguous DST fall-back times (such as `2026-04-05T02:30:00`) resolve deterministically through PHP's `DateTimeZone('Pacific/Auckland')` parser.
 
 ## Architecture & Setup Trade-Offs
 
-- **Streaming Batches into PostgreSQL (`memory_limit=128M`):** To process 200,000 rows within PHP's 128 MB limit, `memory_limit=128M` is enforced in `docker/php/php.ini` from the start, and upload limits are bumped to `64M` for large CSV files. Rather than loading an entire CSV into PHP arrays, rows will be streamed in small batches into PostgreSQL so deduplication and diffing happen in SQL.
-- **Concurrent API Workers in Docker:** The `api` container runs PHP's built-in server with `PHP_CLI_SERVER_WORKERS=4` so simultaneous HTTP import requests actually run in parallel against PostgreSQL locks instead of blocking each other on a single worker. (In production, PHP-FPM behind Nginx would replace the built-in server.)
-- **TypeScript Strictness:** Added `"strict": true` explicitly to `web/tsconfig.app.json` to match `docs/CONVENTIONS.md`.
-
-### 7. Validation Precedence & Fixed Reason Code Set
-- **Ambiguity:** A row may fail multiple checks simultaneously, and the 8 CLI JSON reason codes do not include dedicated codes for invalid `role`, invalid `status`, malformed CSV column counts, or invalid UTF-8 bytes.
-- **Resolution:** Evaluate row validation in a fixed order: malformed CSV/invalid UTF-8 -> empty required field -> invalid `role`/`status` -> `invalid_email` -> `bad_date` -> `ends_before_start`. Invalid `role`, `status`, malformed rows, and invalid UTF-8 map to `skip` / `missing_field` to stay strictly within the 8-code JSON schema, while recording a specific human-readable `detail` message for the UI and `rejects.csv`.
-
-### 8. Course Code Normalisation & Equal Start/End Timestamps
-- **Ambiguity:** The brief does not state whether `course_code` matching is case-sensitive or whether `ends_at == starts_at` is valid.
-- **Resolution:** Normalise `course_code` by trimming, collapsing internal whitespace, and uppercasing (`cs101` -> `CS101`) so case variants do not split courses or mask `role_conflict_in_file`. Allow `ends_at == starts_at` because only `ends_at < starts_at` constitutes `ends_before_start` (enforced both in `RowValidator` and the PostgreSQL `CHECK (ends_at >= starts_at)` constraint).
-
-### 9. Strict ISO-8601 Local Timestamps & `Pacific/Auckland` DST Transitions
-- **Ambiguity:** The brief specifies offset-free ISO-8601 timestamps in `Pacific/Auckland` without defining handling for explicit offsets (`Z`, `+13:00`), date-only values, or DST gaps/folds.
-- **Resolution:** Reject timestamps containing explicit offsets or missing time components as `bad_date`. Detect non-existent spring-forward times (e.g., `2026-09-27T02:30:00`) via local round-trip verification and reject them as `bad_date`. Ambiguous fall-back times (e.g., `2026-04-05T02:30:00`) resolve deterministically via PHP's `DateTimeZone('Pacific/Auckland')` parser.
-
+- **Chunked Streaming into PostgreSQL (`memory_limit=128M`):** To process 200,000 rows within PHP's 128 MB limit, `memory_limit=128M` is enforced in `docker/php/php.ini` from the start and upload limits are raised to `64M` (`post_max_size = 70M`) for large CSV files. CSV rows are streamed via PHP generators, inserted in 1,000-row parameterized batches into PostgreSQL for SQL-based deduplication and diffing, and streamed back out via keyset pagination (`LIMIT 2000`) rather than holding the dataset in PHP arrays.
+- **Zero-Footprint CLI `--dry-run`:** CLI dry runs stage rows into a `TEMP TABLE ... ON COMMIT DROP` inside a transaction that always rolls back. This guarantees zero writes to any persistent table while sharing the exact same SQL classification logic as the persistent HTTP preview workflow.
+- **Concurrency Control via `pg_advisory_xact_lock`:** All mutating imports acquire PostgreSQL transaction-scoped advisory lock `7302027` and re-classify against the latest committed database state inside the transaction. Because the lock is transaction-scoped, PostgreSQL releases it automatically on `COMMIT` or `ROLLBACK`, avoiding leaked locks if a worker fails.
+- **Multi-Worker Built-in PHP Server:** The `api` container runs PHP's built-in server with `PHP_CLI_SERVER_WORKERS=4` so simultaneous HTTP import requests execute in parallel against PostgreSQL locking instead of blocking each other on a single worker. (In production, PHP-FPM behind Nginx would replace the built-in server.)
+- **Explicit TypeScript Strictness:** Added `"strict": true` explicitly to `web/tsconfig.app.json` to match `docs/CONVENTIONS.md`.

@@ -22,4 +22,6 @@ I used Gemini as a technical and pair-programming assistant while building this 
    - **What went wrong:** Both `upload_max_filesize` and `post_max_size` were initially set to `64M`, leaving no headroom for HTTP `multipart/form-data` boundaries and form fields on a 64 MB upload.
    - **How I noticed & fixed it:** While reviewing the generated `docker/php/php.ini` directives, I bumped `post_max_size` to `70M` so multipart overhead does not reject a valid 64 MB file.
 
+4. **PostgreSQL Staging Engine & Concurrency Tests:** Assisted in designing the set-based SQL diff queries (`role_conflict_in_file`, `duplicate_in_file`, `stale_source`, and `DISTINCT ON` user upserts), transaction-scoped `pg_advisory_xact_lock` coordination, streaming JSON CLI writer, and multi-process concurrency integration tests.
+
 *(I will keep updating this log as I build and test the core import pipeline, CLI, and frontend.)*

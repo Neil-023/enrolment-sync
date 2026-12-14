@@ -45,3 +45,22 @@ Initialize (or idempotently verify) the PostgreSQL schema:
 
 ```bash
 docker compose exec -T api php bin/sync create-schema
+```
+Preview an import without modifying the database (--dry-run):
+
+```bash
+docker compose exec -T api php bin/sync import --file sample/enrolments_sample.csv --dry-run --format=json
+docker compose exec -T api php bin/sync import --file sample/enrolments_sample.csv --dry-run --format=text
+```
+
+Apply an import to PostgreSQL:
+
+```bash
+docker compose exec -T api php bin/sync import --file sample/enrolments_sample.csv --format=text
+```
+
+200,000-Row / 128 MB Memory Benchmark
+Verify large-file streaming under the strict memory_limit=128M constraint:
+```bash
+docker compose exec -T api php -d memory_limit=128M tests/benchmark_200k.php
+```

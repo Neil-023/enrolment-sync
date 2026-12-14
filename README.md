@@ -38,6 +38,8 @@ Copy `.env.example` to `.env` and adjust values as needed. Connection settings a
 ## Running Tests
 - docker compose exec -T api vendor/bin/phpunit
 - docker compose run --rm --no-deps web npx tsc --noEmit
+- docker compose run --rm --no-deps web npm run lint
+- docker compose run --rm --no-deps web npm run build
 
 ## CLI Usage
 
@@ -76,3 +78,12 @@ Base URL: `http://localhost:8080`
 | `GET /api/imports/{batchId}/rows` | Paginated preview rows (`?action=&reason=&search=&page=1&per_page=50`) |
 | `POST /api/imports/{batchId}/apply` | Apply a previewed batch inside a PostgreSQL advisory lock |
 | `GET /api/imports/{batchId}/rejects.csv` | Stream `skip` and `conflict` rows as CSV for remediation |
+
+## Web UI
+
+Open `http://localhost:5173`:
+
+1. Drag and drop or select a CSV file (e.g., `sample/enrolments_sample.csv`) and click **Upload & Preview Diff**.
+2. Review summary counts (`Create`, `Update`, `Unchanged`, `Skip`, `Conflict`), filter by action/reason or search by email/course, and inspect field-level diffs before anything is written.
+3. Click **Download rejects.csv** to export `skip` and `conflict` rows with line numbers and reasons for remediation.
+4. Click **Apply Import** to commit valid creates/updates atomically into PostgreSQL.

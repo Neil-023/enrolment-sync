@@ -46,9 +46,16 @@ final readonly class DatabaseConfig
         $portRaw = self::readString($env, ['DB_PORT', 'PGPORT']) ?? '5432';
         $database = self::readString($env, ['DB_NAME', 'PGDATABASE']);
         $user = self::readString($env, ['DB_USER', 'PGUSER']);
-        $password = isset($env['DB_PASSWORD']) && is_string($env['DB_PASSWORD']) && $env['DB_PASSWORD'] !== ''
-            ? $env['DB_PASSWORD']
-            : throw new InvalidArgumentException('Missing required environment variable: DB_PASSWORD');
+        $password = null;
+        foreach (['DB_PASSWORD', 'PGPASSWORD'] as $key) {
+            if (array_key_exists($key, $env) && is_string($env[$key]) && $env[$key] !== '') {
+                $password = $env[$key];
+                break;
+            }
+        }
+        if ($password === null) {
+            throw new InvalidArgumentException('Missing required environment variable: DB_PASSWORD');
+        }
 
         if ($host === null || $database === null || $user === null) {
             throw new InvalidArgumentException(

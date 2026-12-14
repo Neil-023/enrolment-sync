@@ -135,7 +135,7 @@ final class ImportEngineTest extends TestCase
 
         /** @var array{rows: list<array{line:int,action:string,reason:string}>} $run2 */
         $run2 = json_decode($out2, true, 512, JSON_THROW_ON_ERROR);
-        $unchangedCount = count(array_filter($run2['rows'], static fn (array $r): bool => $r['action'] === 'unchanged'));
+        $unchangedCount = count(array_filter($run2['rows'], static fn(array $r): bool => $r['action'] === 'unchanged'));
         self::assertSame(32, $unchangedCount);
 
         $afterUpdatedAt = (string) $this->pdo->query(
@@ -239,23 +239,18 @@ final class ImportEngineTest extends TestCase
 
     public function testCliRejectsInvalidArgumentsAndMissingFilesGracefully(): void
     {
-        [$code1, , $err1] = $this->runCli(['bin/sync', 'import']);
+        [$code1,, $err1] = $this->runCli(['bin/sync', 'import']);
         self::assertSame(Application::EXIT_USAGE_ERROR, $code1);
         self::assertStringContainsString('--file', $err1);
 
-        [$code2, , $err2] = $this->runCli(['bin/sync', 'import', '--file', '/does/not/exist.csv', '--format=xml']);
+        [$code2,, $err2] = $this->runCli(['bin/sync', 'import', '--file', '/does/not/exist.csv', '--format=xml']);
         self::assertSame(Application::EXIT_USAGE_ERROR, $code2);
         self::assertStringContainsString('Invalid --format', $err2);
 
-        [$code3, , $err3] = $this->runCli(['bin/sync', 'import', '--file', '/does/not/exist.csv', '--format=json']);
+        [$code3,, $err3] = $this->runCli(['bin/sync', 'import', '--file', '/does/not/exist.csv', '--format=json']);
         self::assertSame(Application::EXIT_RUNTIME_ERROR, $code3);
         self::assertStringContainsString('does not exist', $err3);
     }
-
-    /**
-     * @param list<string> $argv
-     * @return array{0:int,1:string,2:string}
-     */
 
     public function testMultiCourseUserApplyMatchesPreviewWhenNewerRowIsUnchanged(): void
     {
@@ -279,7 +274,7 @@ final class ImportEngineTest extends TestCase
         $nextFile = $this->writeTempCsv($nextCsv);
 
         try {
-            [$seedCode, , $seedErr] = $this->runCli(['bin/sync', 'import', '--file', $seedFile, '--format=json']);
+            [$seedCode,, $seedErr] = $this->runCli(['bin/sync', 'import', '--file', $seedFile, '--format=json']);
             self::assertSame(Application::EXIT_SUCCESS, $seedCode, $seedErr);
 
             [$applyCode, $applyOut, $applyErr] = $this->runCli(['bin/sync', 'import', '--file', $nextFile, '--format=json']);
@@ -321,7 +316,7 @@ final class ImportEngineTest extends TestCase
         $nextFile = $this->writeTempCsv($nextCsv);
 
         try {
-            [$seedCode, , $seedErr] = $this->runCli(['bin/sync', 'import', '--file', $seedFile, '--format=json']);
+            [$seedCode,, $seedErr] = $this->runCli(['bin/sync', 'import', '--file', $seedFile, '--format=json']);
             self::assertSame(Application::EXIT_SUCCESS, $seedCode, $seedErr);
 
             $this->pdo->exec(
@@ -345,8 +340,10 @@ final class ImportEngineTest extends TestCase
             @unlink($nextFile);
         }
     }
-
-
+    /**
+     * @param list<string> $argv
+     * @return array{0:int,1:string,2:string}
+     */
     private function runCli(array $argv): array
     {
         $stdout = fopen('php://memory', 'r+');
@@ -355,7 +352,7 @@ final class ImportEngineTest extends TestCase
         self::assertIsResource($stderr);
 
         $app = new Application(
-            connectionProvider: fn (): PDO => $this->pdo,
+            connectionProvider: fn(): PDO => $this->pdo,
             stdout: $stdout,
             stderr: $stderr,
         );

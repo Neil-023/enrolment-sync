@@ -12,7 +12,9 @@ final class ImportQueryService
 
     public function __construct(
         private readonly PDO $pdo,
-    ) {}
+    ) {
+        
+    }
 
     /**
      * @return array<string, mixed>|null

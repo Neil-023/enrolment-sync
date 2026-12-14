@@ -27,7 +27,7 @@ Copy `.env.example` to `.env` and adjust values as needed. Connection settings a
 
 ## Setup & Running
 
-1. Start all services (PostgreSQL 16, PHP 8.4 API, Node 22 Vite UI):
+Start all services (PostgreSQL 16, PHP 8.4 API, Node 22 Vite UI):
    ```bash
    docker compose up --build -d
    ```
@@ -36,10 +36,12 @@ Copy `.env.example` to `.env` and adjust values as needed. Connection settings a
 - API health check: http://localhost:8080/api/health
 
 ## Running Tests
-- docker compose exec -T api vendor/bin/phpunit
-- docker compose run --rm --no-deps web npx tsc --noEmit
-- docker compose run --rm --no-deps web npm run lint
-- docker compose run --rm --no-deps web npm run build
+```bash
+docker compose exec -T api vendor/bin/phpunit
+docker compose run --rm --no-deps web npx tsc --noEmit
+docker compose run --rm --no-deps web npm run lint
+docker compose run --rm --no-deps web npm run build
+```
 
 ## CLI Usage
 
@@ -61,7 +63,7 @@ Apply an import to PostgreSQL:
 docker compose exec -T api php bin/sync import --file sample/enrolments_sample.csv --format=text
 ```
 
-200,000-Row / 128 MB Memory Benchmark
+### 200,000-Row / 128 MB Memory Benchmark
 Verify large-file streaming under the strict memory_limit=128M constraint:
 ```bash
 docker compose exec -T api php -d memory_limit=128M tests/benchmark_200k.php
@@ -96,6 +98,6 @@ The import core is also exposed as a Model Context Protocol (MCP) JSON-RPC 2.0 s
 docker compose exec -T api php bin/mcp
 ```
 Exposed tools:
-- preview_import ({ "file": "<path>" }): validates and previews a CSV without modifying enrolment tables, returning summary counts, sample issues, and a preview_token.
+- `preview_import` (`{ "file": "<path>" }`): validates and previews a CSV without modifying enrolment tables, returning summary counts, sample issues, and a preview_token.
 
-- apply_import ({ "file": "<path>", "preview_token": "<token>" }): verifies that preview_token was issued for the exact SHA-256 contents of file before applying the batch.
+- `apply_import` (`{ "file": "<path>", "preview_token": "<token>" }`): verifies that preview_token was issued for the exact SHA-256 contents of file before applying the batch.

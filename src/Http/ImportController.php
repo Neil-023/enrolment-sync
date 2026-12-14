@@ -20,7 +20,9 @@ final class ImportController
     public function __construct(
         private readonly ImportEngine $engine,
         private readonly ImportQueryService $queryService,
-    ) {}
+    ) {
+        
+    }
 
     public function handle(HttpRequest $request): HttpResponse
     {

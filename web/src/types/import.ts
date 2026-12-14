@@ -54,6 +54,7 @@ export interface NormalizedRow {
 export interface PreviousState {
   first_name: string;
   last_name: string;
+  applies_user_name?: boolean;
   role: string;
   starts_at: string;
   ends_at: string;

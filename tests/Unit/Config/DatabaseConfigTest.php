@@ -46,12 +46,14 @@ final class DatabaseConfigTest extends TestCase
     public function testThrowsWhenPortIsNotNumeric(): void
     {
         $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid DB_PORT');
 
         DatabaseConfig::fromEnvironment([
             'DB_HOST' => 'db',
             'DB_PORT' => 'not-a-port',
             'DB_NAME' => 'sync',
             'DB_USER' => 'sync',
+            'DB_PASSWORD' => 'sync',
         ]);
     }
 }

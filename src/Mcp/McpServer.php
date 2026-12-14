@@ -27,8 +27,7 @@ final class McpServer
         private readonly mixed $stdin,
         private readonly mixed $stdout,
         private readonly mixed $stderr,
-    ) {
-    }
+    ) {}
 
     public function run(): void
     {
@@ -45,7 +44,7 @@ final class McpServer
                 continue;
             }
 
-            if (!is_array($message)) {
+            if (!is_array($message) || array_is_list($message)) {
                 $this->sendError(null, -32600, 'Invalid Request: expected JSON object.');
                 continue;
             }

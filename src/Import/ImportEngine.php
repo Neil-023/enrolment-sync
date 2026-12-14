@@ -23,14 +23,9 @@ final class ImportEngine
     }
 
     /**
-     * Runs a CLI import using a transaction-scoped TEMP TABLE.
-     * Dry runs always roll back so the persistent database is never modified.
-     *
-     * @param callable(list<array{line_number:int,action:string,reason:string,detail:?string}>): void|null $onRowChunk
-     */
-    /**
-     * Runs a CLI import using a transaction-scoped TEMP TABLE.
-     * Dry runs always roll back so the persistent database is never modified.
+     * Runs a CLI import using a session-scoped TEMP TABLE (ON COMMIT PRESERVE ROWS,
+     * explicitly dropped in finally). Dry runs always roll back so the persistent
+     * database is never modified.
      *
      * @param callable(list<array{line_number:int,action:string,reason:string,detail:?string}>): void|null $onRowChunk
      */
@@ -595,6 +590,10 @@ final class ImportEngine
                         WHEN c.enrolment_id IS NOT NULL THEN jsonb_build_object(
                             'first_name', c.db_first_name,
                             'last_name', c.db_last_name,
+                            'applies_user_name', COALESCE(
+                                c.user_rank = 1 AND c.source_updated_at_utc >= c.db_user_updated_at,
+                                FALSE
+                            ),
                             'role', c.db_role,
                             'starts_at', to_char(c.db_starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                             'ends_at', to_char(c.db_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
@@ -637,18 +636,28 @@ final class ImportEngine
             SQL;
         $this->pdo->prepare($coursesSql)->execute([':batch_id' => $batchId]);
 
-        // 2. Upsert users (deduplicated per email, picking the newest source_updated_at first).
+        // 2. Upsert users (rank across create/update/unchanged, then only write create/update winners).
         $usersSql = <<<SQL
+            WITH user_winners AS (
+                SELECT DISTINCT ON (s.email_norm)
+                    s.email_norm,
+                    s.first_name_norm,
+                    s.last_name_norm,
+                    s.source_updated_at_utc,
+                    s.action
+                FROM {$table} AS s
+                WHERE s.batch_id = :batch_id
+                  AND s.action IN ('create', 'update', 'unchanged')
+                ORDER BY s.email_norm, s.source_updated_at_utc DESC, s.line_number ASC
+            )
             INSERT INTO users (email, first_name, last_name, source_updated_at)
-            SELECT DISTINCT ON (s.email_norm)
-                s.email_norm,
-                s.first_name_norm,
-                s.last_name_norm,
-                s.source_updated_at_utc
-            FROM {$table} AS s
-            WHERE s.batch_id = :batch_id
-              AND s.action IN ('create', 'update', 'unchanged')
-            ORDER BY s.email_norm, s.source_updated_at_utc DESC, s.line_number ASC
+            SELECT
+                w.email_norm,
+                w.first_name_norm,
+                w.last_name_norm,
+                w.source_updated_at_utc
+            FROM user_winners AS w
+            WHERE w.action IN ('create', 'update')
             ON CONFLICT (email) DO UPDATE
             SET first_name = EXCLUDED.first_name,
                 last_name = EXCLUDED.last_name,
@@ -662,7 +671,7 @@ final class ImportEngine
               )
             SQL;
         $this->pdo->prepare($usersSql)->execute([':batch_id' => $batchId]);
-
+       
         // 3. Upsert enrolments guarded by source_updated_at.
         $enrolmentsSql = <<<SQL
             INSERT INTO enrolments (

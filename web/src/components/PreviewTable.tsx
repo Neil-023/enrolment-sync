@@ -49,14 +49,19 @@ function computeFieldDiffs(row: PreviewRowItem): FieldDiff[] {
         return [];
     }
 
-    const pairs: ReadonlyArray<[string, string, string | null]> = [
-        ['first_name', prev.first_name, norm.first_name],
-        ['last_name', prev.last_name, norm.last_name],
+    const pairs: Array<[string, string, string | null]> = [];
+    if (prev.applies_user_name !== false) {
+        pairs.push(
+            ['first_name', prev.first_name, norm.first_name],
+            ['last_name', prev.last_name, norm.last_name],
+        );
+    }
+    pairs.push(
         ['role', prev.role, norm.role],
         ['status', prev.status, norm.status],
         ['starts_at', prev.starts_at, norm.starts_at_utc],
         ['ends_at', prev.ends_at, norm.ends_at_utc],
-    ];
+    );
 
     const diffs: FieldDiff[] = [];
     for (const [field, before, after] of pairs) {

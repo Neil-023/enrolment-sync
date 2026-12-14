@@ -1,122 +1,144 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useRef, useState } from 'react';
+import { applyImportBatch, fetchPreviewRows, uploadImportCsv } from './api/client';
+import { FileUpload } from './components/FileUpload';
+import { PreviewTable } from './components/PreviewTable';
+import { SummaryBar } from './components/SummaryBar';
+import type {
+  BatchSummary,
+  ImportAction,
+  PreviewRowsResponse,
+  RowFilters,
+} from './types/import';
+import './App.css';
 
-function App() {
-  const [count, setCount] = useState(0)
+const DEFAULT_FILTERS: RowFilters = {
+  action: '',
+  reason: '',
+  search: '',
+  page: 1,
+  perPage: 50,
+};
+
+export function App() {
+  const [batch, setBatch] = useState<BatchSummary | null>(null);
+  const [rowsResponse, setRowsResponse] = useState<PreviewRowsResponse | null>(null);
+  const [filters, setFilters] = useState<RowFilters>(DEFAULT_FILTERS);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isLoadingRows, setIsLoadingRows] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+
+  const loadRows = async (batchId: string, activeFilters: RowFilters) => {
+    const requestId = ++requestIdRef.current;
+    setIsLoadingRows(true);
+    try {
+      const data = await fetchPreviewRows(batchId, activeFilters);
+      if (requestId === requestIdRef.current) {
+        setRowsResponse(data);
+      }
+    } catch (err: unknown) {
+      if (requestId === requestIdRef.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load preview rows.');
+      }
+    } finally {
+      if (requestId === requestIdRef.current) {
+        setIsLoadingRows(false);
+      }
+    }
+  };
+
+  const handleUpload = async (file: File) => {
+    setError(null);
+    setIsUploading(true);
+    try {
+      const summary = await uploadImportCsv(file);
+      setFilters(DEFAULT_FILTERS);
+      setRowsResponse(null);
+      setBatch(summary);
+      await loadRows(summary.batch_id, DEFAULT_FILTERS);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Upload failed.');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleApply = async () => {
+    if (batch === null || isApplying) {
+      return;
+    }
+    setError(null);
+    setIsApplying(true);
+    try {
+      const updated = await applyImportBatch(batch.batch_id, batch.preview_token);
+      setBatch(updated);
+      await loadRows(updated.batch_id, filters);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to apply import.');
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleSelectAction = (action: ImportAction | '') => {
+    if (batch === null) {
+      return;
+    }
+    const nextFilters: RowFilters = { ...filters, action, page: 1 };
+    setFilters(nextFilters);
+    void loadRows(batch.batch_id, nextFilters);
+  };
+
+  const handleFiltersChange = (patch: Partial<RowFilters>) => {
+    if (batch === null) {
+      return;
+    }
+    const nextFilters: RowFilters = { ...filters, ...patch };
+    setFilters(nextFilters);
+    void loadRows(batch.batch_id, nextFilters);
+  };
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div className="app-shell">
+      <header className="app-header">
+        <h1>Enrolment Sync</h1>
+        <p className="muted">
+          Upload an SIS CSV export to validate, review the diff preview, download rejects, and apply
+          changes to PostgreSQL.
+        </p>
+      </header>
 
-      <div className="ticks"></div>
+      <main className="app-main">
+        <FileUpload isUploading={isUploading} onUpload={handleUpload} />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+        {error !== null && (
+          <div className="banner banner--error" role="alert">
+            <strong>Error:</strong> {error}
+          </div>
+        )}
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+        {batch !== null && (
+          <>
+            <SummaryBar
+              batch={batch}
+              activeAction={filters.action}
+              isApplying={isApplying}
+              onSelectAction={handleSelectAction}
+              onApply={handleApply}
+            />
+            <PreviewTable
+              rowsResponse={rowsResponse}
+              reasonBreakdown={batch.reason_breakdown}
+              filters={filters}
+              isLoading={isLoadingRows}
+              onFiltersChange={handleFiltersChange}
+            />
+          </>
+        )}
+      </main>
+    </div>
+  );
 }
 
-export default App
+export default App;

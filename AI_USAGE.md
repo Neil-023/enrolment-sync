@@ -6,6 +6,7 @@ I used Gemini as a technical and pair-programming assistant while building this 
 
 - **Reviewing the Brief & Sample Data:** Used AI to break down the requirements, surface ambiguities in the specification (such as additive upserts across multiple exporting systems and `role_conflict_in_file` taking precedence over `stale_source` on rows 15–16 of `sample/enrolments_sample.csv`), and identify edge cases like `Pacific/Auckland` daylight-saving transitions and Unicode NFC normalisation.
 - **Docker & Initial Project Setup:** Used AI to draft the PHP 8.4 Dockerfile (`pdo_pgsql`, `intl`, Composer), `php.ini` resource limits, `docker-compose.yml`, and the Vite + React + TypeScript scaffolding steps.
+- **Schema, Parsing & Validation Layer:** Assisted with drafting idempotent PostgreSQL DDL (`SchemaManager`), streaming `fgetcsv` parsing (including PHP 8.4's explicit `$escape` parameter), Unicode NFC normalisation, and `Pacific/Auckland` DST round-trip validation tests.
 
 ## Where AI Output Needed Correcting
 

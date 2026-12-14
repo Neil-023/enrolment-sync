@@ -39,3 +39,9 @@ Copy `.env.example` to `.env` and adjust values as needed. Connection settings a
 - docker compose exec -T api vendor/bin/phpunit
 - docker compose run --rm --no-deps web npx tsc --noEmit
 
+## CLI Usage
+
+Initialize (or idempotently verify) the PostgreSQL schema:
+
+```bash
+docker compose exec -T api php bin/sync create-schema

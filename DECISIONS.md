@@ -39,3 +39,16 @@ The brief requires normalising display names and converting `Pacific/Auckland` l
 - **Streaming Batches into PostgreSQL (`memory_limit=128M`):** To process 200,000 rows within PHP's 128 MB limit, `memory_limit=128M` is enforced in `docker/php/php.ini` from the start, and upload limits are bumped to `64M` for large CSV files. Rather than loading an entire CSV into PHP arrays, rows will be streamed in small batches into PostgreSQL so deduplication and diffing happen in SQL.
 - **Concurrent API Workers in Docker:** The `api` container runs PHP's built-in server with `PHP_CLI_SERVER_WORKERS=4` so simultaneous HTTP import requests actually run in parallel against PostgreSQL locks instead of blocking each other on a single worker. (In production, PHP-FPM behind Nginx would replace the built-in server.)
 - **TypeScript Strictness:** Added `"strict": true` explicitly to `web/tsconfig.app.json` to match `docs/CONVENTIONS.md`.
+
+### 7. Validation Precedence & Fixed Reason Code Set
+- **Ambiguity:** A row may fail multiple checks simultaneously, and the 8 CLI JSON reason codes do not include dedicated codes for invalid `role`, invalid `status`, malformed CSV column counts, or invalid UTF-8 bytes.
+- **Resolution:** Evaluate row validation in a fixed order: malformed CSV/invalid UTF-8 -> empty required field -> invalid `role`/`status` -> `invalid_email` -> `bad_date` -> `ends_before_start`. Invalid `role`, `status`, malformed rows, and invalid UTF-8 map to `skip` / `missing_field` to stay strictly within the 8-code JSON schema, while recording a specific human-readable `detail` message for the UI and `rejects.csv`.
+
+### 8. Course Code Normalisation & Equal Start/End Timestamps
+- **Ambiguity:** The brief does not state whether `course_code` matching is case-sensitive or whether `ends_at == starts_at` is valid.
+- **Resolution:** Normalise `course_code` by trimming, collapsing internal whitespace, and uppercasing (`cs101` -> `CS101`) so case variants do not split courses or mask `role_conflict_in_file`. Allow `ends_at == starts_at` because only `ends_at < starts_at` constitutes `ends_before_start` (enforced both in `RowValidator` and the PostgreSQL `CHECK (ends_at >= starts_at)` constraint).
+
+### 9. Strict ISO-8601 Local Timestamps & `Pacific/Auckland` DST Transitions
+- **Ambiguity:** The brief specifies offset-free ISO-8601 timestamps in `Pacific/Auckland` without defining handling for explicit offsets (`Z`, `+13:00`), date-only values, or DST gaps/folds.
+- **Resolution:** Reject timestamps containing explicit offsets or missing time components as `bad_date`. Detect non-existent spring-forward times (e.g., `2026-09-27T02:30:00`) via local round-trip verification and reject them as `bad_date`. Ambiguous fall-back times (e.g., `2026-04-05T02:30:00`) resolve deterministically via PHP's `DateTimeZone('Pacific/Auckland')` parser.
+
